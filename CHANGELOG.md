@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-10
+
+### Added
+
+- `oauth` helpers for "Login with Restore Hub" (OIDC, issuer `https://api.restorehub.net/api/oauth2`):
+  `oauth.createAuthorizationUrl()` (PKCE S256, state, nonce), `oauth.exchangeCode()`, `oauth.refreshToken()`,
+  `oauth.verifyIdToken()` (RS256 via the issuer JWKS, checks `iss`, `aud`, `exp`, `nonce`) and `oauth.userinfo()`.
+- `OAuthError` (`error`, `errorDescription`, `status`) for token and userinfo errors.
+- Exported types `TokenResponse`, `IdTokenClaims`, `UserInfo`.
+- README leads with Login with Restore Hub.
+
 ## [1.2.0] - 2026-12-10
 
 ### Added

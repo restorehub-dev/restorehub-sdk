@@ -13,8 +13,50 @@ Zero runtime dependencies, ESM + CommonJS, full types for all 182 operations.
 - Retries on 429 (honoring `Retry-After`) and on 5xx/network errors for safe methods
 - Typed errors that mirror the API's error envelope, including `PlanError`
 - `verifyWebhook()` for `X-RestoreHub-Signature` and `verifyWidgetToken()` for widget JWTs
+- `oauth` helpers for Login with Restore Hub (PKCE, code exchange, id_token verification)
 
 Requires Node.js 20 or newer.
+
+## Login with Restore Hub (OIDC)
+
+The main way to add Restore Hub to your app. Restore Hub is a standard OpenID Connect provider:
+
+- Issuer `https://api.restorehub.net/api/oauth2`, discovery at `https://api.restorehub.net/.well-known/openid-configuration`
+- Authorization code + PKCE (S256), refresh tokens with `offline_access`
+- Scopes `openid profile email guilds offline_access`
+- Each OAuth client (`rhc_...`) is bound to one Restore Hub server. Signing in verifies the member on that
+  server, and `sub` is their Discord user id.
+
+Any OIDC library works (Auth.js, openid-client, Passport). Or use the built-in helpers:
+
+```ts
+import { oauth } from "@restorehub/sdk";
+
+// 1. Redirect to Restore Hub. Keep codeVerifier, state and nonce (e.g. in an httpOnly cookie).
+const { url, codeVerifier, state, nonce } = oauth.createAuthorizationUrl({
+  clientId: "rhc_...",
+  redirectUri: "https://app.example.com/callback",
+  scope: "openid profile email guilds",
+});
+
+// 2. On the callback, check `state`, then exchange the code.
+const tokens = await oauth.exchangeCode({
+  clientId: "rhc_...",
+  clientSecret: process.env.RESTOREHUB_CLIENT_SECRET, // omit for public clients
+  code, redirectUri: "https://app.example.com/callback", codeVerifier,
+});
+
+// 3. Verify the id_token (RS256 via JWKS, iss, aud, exp, nonce).
+const claims = await oauth.verifyIdToken(tokens.id_token, { clientId: "rhc_...", nonce });
+claims.sub;                 // Discord user id
+claims.restorehub_server_id;
+
+// Fresh claims (including `guilds` with that scope), and refresh with offline_access:
+const info = await oauth.userinfo(tokens.access_token);
+const next = await oauth.refreshToken({ clientId: "rhc_...", clientSecret, refreshToken: tokens.refresh_token! });
+```
+
+Token endpoint errors throw `OAuthError` (`error`, `errorDescription`, `status`). A bad id_token throws `VerificationError`.
 
 ## Install
 

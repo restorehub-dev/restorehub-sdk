@@ -1,7 +1,7 @@
 import { operations, type OperationId } from "./generated/operations.js";
 import { AuthMissingError, APIConnectionError, APIError, APITimeoutError, PlanError, ResponseParseError, makeAPIError, retryAfterSeconds } from "./errors.js";
 
-export const VERSION = "1.2.0";
+export const VERSION = "1.3.0";
 export const DEFAULT_BASE_URL = "https://api.restorehub.net";
 
 export interface ClientOptions {

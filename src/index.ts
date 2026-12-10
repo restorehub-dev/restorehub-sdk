@@ -8,3 +8,9 @@ export {
 } from "./widget-token.js";
 export { operations, type OperationId, type OperationInfo } from "./generated/operations.js";
 export * from "./generated/types.js";
+export * as oauth from "./oauth.js";
+export {
+  OAuthError,
+  type TokenResponse, type IdTokenClaims, type UserInfo,
+  type CreateAuthorizationUrlOptions, type ExchangeCodeOptions, type RefreshTokenOptions, type VerifyIdTokenOptions,
+} from "./oauth.js";

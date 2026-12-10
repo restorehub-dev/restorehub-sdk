@@ -58,17 +58,15 @@ async function loadKeys(opts: VerifyWidgetTokenOptions, forceRefresh: boolean): 
 
 const b64url = (s: string) => Buffer.from(s, "base64url");
 
-/**
- * Verify a widget JWT locally (RS256 against the public JWKS) and return its claims.
- * Throws `VerificationError`. For the full identity plus `autoPull`, call
- * `client.widget.verifyToken({}, { token })` instead.
- */
-export async function verifyWidgetToken(token: string, opts: VerifyWidgetTokenOptions = {}): Promise<WidgetTokenClaims> {
+/** Verify an RS256 JWT's signature (against a JWKS) plus exp/nbf. Shared by widget and OIDC tokens. */
+export async function verifyRs256Jwt<T extends { exp?: unknown; nbf?: unknown }>(
+  token: string, opts: VerifyWidgetTokenOptions, defaultJwksUrl: string,
+): Promise<T> {
   const parts = token.split(".");
   if (parts.length !== 3) throw new VerificationError("Not a JWT");
   const [h, p, s] = parts as [string, string, string];
   let header: { alg?: string; kid?: string };
-  let claims: WidgetTokenClaims;
+  let claims: T;
   try {
     header = JSON.parse(b64url(h).toString("utf8"));
     claims = JSON.parse(b64url(p).toString("utf8"));
@@ -77,9 +75,10 @@ export async function verifyWidgetToken(token: string, opts: VerifyWidgetTokenOp
   }
   if (header.alg !== "RS256") throw new VerificationError(`Unsupported alg ${header.alg}`);
 
+  const o = { ...opts, jwksUrl: opts.jwksUrl ?? defaultJwksUrl };
   const pick = (keys: JsonWebKey[]) => keys.find((k) => k.kty === "RSA" && (!header.kid || k.kid === header.kid));
-  let jwk = pick(await loadKeys(opts, false));
-  if (!jwk && !opts.jwks) jwk = pick(await loadKeys(opts, true)); // key rotated since we cached
+  let jwk = pick(await loadKeys(o, false));
+  if (!jwk && !opts.jwks) jwk = pick(await loadKeys(o, true)); // key rotated since we cached
   if (!jwk) throw new VerificationError(`No JWKS key for kid ${header.kid}`);
 
   const ok = cryptoVerify("RSA-SHA256", Buffer.from(`${h}.${p}`), createPublicKey({ key: jwk, format: "jwk" }), b64url(s));
@@ -89,6 +88,16 @@ export async function verifyWidgetToken(token: string, opts: VerifyWidgetTokenOp
   const skew = opts.clockToleranceSec ?? 60;
   if (typeof claims.exp !== "number" || claims.exp + skew < now) throw new VerificationError("Token expired");
   if (typeof claims.nbf === "number" && claims.nbf - skew > now) throw new VerificationError("Token not yet valid");
+  return claims;
+}
+
+/**
+ * Verify a widget JWT locally (RS256 against the public JWKS) and return its claims.
+ * Throws `VerificationError`. For the full identity plus `autoPull`, call
+ * `client.widget.verifyToken({}, { token })` instead.
+ */
+export async function verifyWidgetToken(token: string, opts: VerifyWidgetTokenOptions = {}): Promise<WidgetTokenClaims> {
+  const claims = await verifyRs256Jwt<WidgetTokenClaims>(token, opts, WIDGET_JWKS_URL);
   if (claims.iss !== WIDGET_JWT_ISSUER) throw new VerificationError("Wrong issuer");
   const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
   if (!aud.includes(WIDGET_JWT_AUDIENCE)) throw new VerificationError("Wrong audience");
