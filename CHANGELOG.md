@@ -6,6 +6,29 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-10
+
+### Added
+
+- Codegen turns `oneOf`/`anyOf` on an object into real union variants. `WidgetCheckMembershipBody` is now
+  `{ token } | { discordUserId } | { discordUserIds }` (other identifiers typed `?: never`) instead of `unknown`.
+- `widget.checkMembership` overloads: a single-user body returns `MembershipResult`, a `discordUserIds` body returns
+  `MembershipBatchResult`. New `widget.checkMembershipBatch(body, options?)`.
+- `WidgetVerifyTokenResponse` is a union discriminated on `valid`; `valid: true` carries `user: VerifiedWidgetUser` (`id` required).
+- Exported types `VerifiedWidgetUser`, `MembershipBatchResult`, `MembershipBatchItemError`, `MembershipCheckBody`,
+  `MembershipBatchBody`, and the `WidgetResource` class.
+- `ResponseParseError`, thrown when a 2xx response body is not JSON (`status`, `body` snippet, `headers`).
+- `interactive: true` preset (client or per call): `maxRetries: 0`, `timeout: 10_000`.
+- `apiKey: null` disables the `RESTOREHUB_API_KEY` fallback.
+- `WidgetTokenClaims.ev` (deprecated alias of `emv`) and `emailVerified`, set by `verifyWidgetToken` from `emv ?? ev`.
+- README: "Calling while a user waits", membership single/batch, the `fetch` option.
+
+### Changed
+
+- `maxRetryAfter` defaults to 5 s (was 60 s): a longer `Retry-After` throws `RateLimitError` instead of sleeping.
+- A custom `fetch` now receives the URL as a string (was a `URL` object).
+- A non-JSON 2xx body now throws `ResponseParseError` (was returned as a string).
+
 ## [1.1.0] - 2026-12-10
 
 ### Added

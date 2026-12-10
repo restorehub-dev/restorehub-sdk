@@ -31,4 +31,9 @@ describe("verifyWidgetToken", () => {
     const f = (async () => new Response(JSON.stringify(jwks))) as unknown as typeof fetch;
     await expect(verifyWidgetToken(makeToken({}), { fetch: f, jwksUrl: "https://example.test/jwks" })).resolves.toBeTruthy();
   });
+  it("normalizes emailVerified from emv, falling back to deprecated ev", async () => {
+    expect((await verifyWidgetToken(makeToken({ emv: true, ev: false }), { jwks })).emailVerified).toBe(true);
+    expect((await verifyWidgetToken(makeToken({ ev: false }), { jwks })).emailVerified).toBe(false);
+    expect((await verifyWidgetToken(makeToken({}), { jwks })).emailVerified).toBeUndefined();
+  });
 });

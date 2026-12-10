@@ -57,6 +57,21 @@ export class NotFoundError extends APIError { override name = "NotFoundError"; }
 export class ConflictError extends APIError { override name = "ConflictError"; }
 export class InternalServerError extends APIError { override name = "InternalServerError"; }
 
+/** The API answered 2xx with a body that is not JSON. `body` holds the first 500 characters. */
+export class ResponseParseError extends RestoreHubError {
+  override name = "ResponseParseError";
+  readonly status: number;
+  readonly body: string;
+  readonly headers: Headers;
+  constructor(status: number, text: string, headers: Headers) {
+    const body = text.slice(0, 500);
+    super(`Expected JSON from the API but got HTTP ${status} ${headers.get("content-type") ?? "without a content-type"}: ${body.slice(0, 100)}`);
+    this.status = status;
+    this.body = body;
+    this.headers = headers;
+  }
+}
+
 /** 429 without a plan body: plain rate limit. `retryAfter` is in seconds. */
 export class RateLimitError extends APIError {
   override name = "RateLimitError";

@@ -1,4 +1,5 @@
-import { BaseClient, type ClientOptions } from "./core.js";
+import { BaseClient, type ClientOptions, type RequestOptions } from "./core.js";
+import type * as T from "./generated/types.js";
 import * as R from "./generated/resources.js";
 import { verifyWebhook } from "./webhooks.js";
 
@@ -13,6 +14,26 @@ export class WebhooksResource {
   verify = verifyWebhook;
 }
 
+/** `checkMembership` body for one user (`token` or `discordUserId`). */
+export type MembershipCheckBody = Exclude<T.WidgetCheckMembershipBody, { discordUserIds: string[] }>;
+/** `checkMembership` body for up to 100 users (`discordUserIds`). */
+export type MembershipBatchBody = Extract<T.WidgetCheckMembershipBody, { discordUserIds: string[] }>;
+
+/** Widget operations, with `checkMembership` typed by body: single check or batch. */
+export class WidgetResource extends R.WidgetResource {
+  override checkMembership(params: T.WidgetCheckMembershipParams, body: MembershipBatchBody, options?: RequestOptions): Promise<T.MembershipBatchResult>;
+  override checkMembership(params: T.WidgetCheckMembershipParams, body: MembershipCheckBody, options?: RequestOptions): Promise<T.MembershipResult>;
+  override checkMembership(params: T.WidgetCheckMembershipParams, body: T.WidgetCheckMembershipBody, options?: RequestOptions): Promise<T.WidgetCheckMembershipResponse>;
+  override checkMembership(params: T.WidgetCheckMembershipParams = {}, body: T.WidgetCheckMembershipBody, options?: RequestOptions): Promise<T.WidgetCheckMembershipResponse> {
+    return super.checkMembership(params, body, options);
+  }
+
+  /** Check up to 100 users in one call. Returns `{ results }`; failed items carry `code`. Scope `members:read`. */
+  checkMembershipBatch(body: Omit<MembershipBatchBody, "token" | "discordUserId">, options?: RequestOptions): Promise<T.MembershipBatchResult> {
+    return this.checkMembership({}, body as MembershipBatchBody, options);
+  }
+}
+
 /**
  * Restore Hub API client.
  *
@@ -23,7 +44,7 @@ export class WebhooksResource {
  */
 export class RestoreHub extends BaseClient {
   readonly public = new R.PublicResource(this);
-  readonly widget = new R.WidgetResource(this);
+  readonly widget = new WidgetResource(this);
   readonly account = new R.AccountResource(this);
   readonly servers = new R.ServersResource(this);
   readonly analytics = new R.AnalyticsResource(this);

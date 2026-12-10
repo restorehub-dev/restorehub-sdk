@@ -1,23 +1,34 @@
 import { operations, type OperationId } from "./generated/operations.js";
-import { AuthMissingError, APIConnectionError, APIError, APITimeoutError, PlanError, makeAPIError, retryAfterSeconds } from "./errors.js";
+import { AuthMissingError, APIConnectionError, APIError, APITimeoutError, PlanError, ResponseParseError, makeAPIError, retryAfterSeconds } from "./errors.js";
 
-export const VERSION = "1.1.0";
+export const VERSION = "1.2.0";
 export const DEFAULT_BASE_URL = "https://api.restorehub.net";
 
 export interface ClientOptions {
-  /** `rh_...` API key. Defaults to `process.env.RESTOREHUB_API_KEY`. */
-  apiKey?: string;
+  /**
+   * `rh_...` API key. `undefined` falls back to `process.env.RESTOREHUB_API_KEY`;
+   * `null` disables that fallback (public operations only, e.g. in a browser or multi-tenant code).
+   */
+  apiKey?: string | null;
   /** API origin. Default `https://api.restorehub.net`. Paths include `/api/v1`. */
   baseUrl?: string;
-  /** Retries for 429, 5xx and network errors. Default 3. */
+  /** Retries for 429, 5xx and network errors. Default 3 (0 when `interactive`). */
   maxRetries?: number;
-  /** Per-attempt timeout in ms. Default 30000. */
+  /** Per-attempt timeout in ms. Default 30000 (10000 when `interactive`). */
   timeout?: number;
-  /** Longest `Retry-After` (seconds) the client will sleep for. Longer waits throw. Default 60. */
+  /**
+   * Preset for calls made while a user waits on the response: `maxRetries: 0`, `timeout: 10_000`.
+   * Explicit `maxRetries` / `timeout` still win.
+   */
+  interactive?: boolean;
+  /** Longest `Retry-After` (seconds) the client will sleep for. Longer waits throw. Default 5. */
   maxRetryAfter?: number;
   /** Retry POST/PUT/PATCH/DELETE on 5xx/408/network errors (safe: each call sends one `Idempotency-Key`). Default true. */
   retryWrites?: boolean;
-  /** Custom fetch (tests, proxies). Defaults to global fetch. */
+  /**
+   * Custom fetch (tests, proxies, instrumentation). Called as `fetch(url: string, init)` where `url` is
+   * the full request URL as a string. Defaults to global fetch.
+   */
   fetch?: typeof fetch;
   /** Extra headers on every request. */
   headers?: Record<string, string>;
@@ -31,6 +42,8 @@ export interface RequestOptions {
   timeout?: number;
   maxRetries?: number;
   maxRetryAfter?: number;
+  /** Interactive preset for this call: `maxRetries: 0`, `timeout: 10_000` unless set explicitly. */
+  interactive?: boolean;
   /** `Idempotency-Key` for this write. Default: a random UUID, reused across its retries. */
   idempotencyKey?: string;
 }
@@ -71,11 +84,11 @@ export class BaseClient implements Requester {
   private readonly defaultHeaders: Record<string, string>;
 
   constructor(opts: ClientOptions = {}) {
-    this.apiKey = opts.apiKey ?? (typeof process !== "undefined" ? process.env?.RESTOREHUB_API_KEY : undefined);
+    this.apiKey = opts.apiKey === null ? undefined : opts.apiKey ?? (typeof process !== "undefined" ? process.env?.RESTOREHUB_API_KEY : undefined);
     this.baseUrl = (opts.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
-    this.maxRetries = opts.maxRetries ?? 3;
-    this.timeout = opts.timeout ?? 30_000;
-    this.maxRetryAfter = opts.maxRetryAfter ?? 60;
+    this.maxRetries = opts.maxRetries ?? (opts.interactive ? 0 : 3);
+    this.timeout = opts.timeout ?? (opts.interactive ? 10_000 : 30_000);
+    this.maxRetryAfter = opts.maxRetryAfter ?? 5;
     this.retryWrites = opts.retryWrites ?? true;
     this.fetchImpl = opts.fetch ?? globalThis.fetch.bind(globalThis);
     this.defaultHeaders = opts.headers ?? {};
@@ -114,8 +127,8 @@ export class BaseClient implements Requester {
     if (isWrite) headers["Idempotency-Key"] = options.idempotencyKey ?? headers["Idempotency-Key"] ?? crypto.randomUUID();
     const idempotent = req.idempotent ?? (!isWrite || this.retryWrites);
     const maxRetryAfter = options.maxRetryAfter ?? this.maxRetryAfter;
-    const maxRetries = options.maxRetries ?? this.maxRetries;
-    const timeout = options.timeout ?? this.timeout;
+    const maxRetries = options.maxRetries ?? (options.interactive ? 0 : this.maxRetries);
+    const timeout = options.timeout ?? (options.interactive ? Math.min(10_000, this.timeout) : this.timeout);
 
     for (let attempt = 0; ; attempt++) {
       const ctrl = new AbortController();
@@ -124,7 +137,7 @@ export class BaseClient implements Requester {
       const timer = setTimeout(() => ctrl.abort(new APITimeoutError(`Request timed out after ${timeout}ms`)), timeout);
       let res: Response;
       try {
-        res = await this.fetchImpl(url, { method, headers, body, signal: ctrl.signal });
+        res = await this.fetchImpl(url.toString(), { method, headers, body, signal: ctrl.signal });
       } catch (err) {
         clearTimeout(timer);
         options.signal?.removeEventListener("abort", onAbort);
@@ -139,8 +152,10 @@ export class BaseClient implements Requester {
 
       const text = await res.text();
       let parsed: unknown = text;
-      if (text) { try { parsed = JSON.parse(text); } catch { /* keep text */ } } else parsed = undefined;
-      if (res.ok) return parsed as T;
+      let parseFailed = false;
+      if (text) { try { parsed = JSON.parse(text); } catch { parseFailed = true; } } else parsed = undefined;
+      // A 2xx that isn't JSON is a proxy/CDN page or a broken deploy, never a valid result.
+      if (res.ok) { if (parseFailed) throw new ResponseParseError(res.status, text, res.headers); return parsed as T; }
 
       const error = makeAPIError(res.status, parsed, res.headers);
       if (attempt < maxRetries && this.shouldRetry(error, idempotent)) {

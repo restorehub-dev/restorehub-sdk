@@ -314,6 +314,177 @@
           "source",
           "needsReconsent"
         ]
+      },
+      "VerifiedWidgetUser": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Discord user ID (snowflake)"
+          },
+          "username": {
+            "type": "string"
+          },
+          "avatar": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "globalName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "discriminator": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "banner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accentColor": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mfaEnabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "premiumType": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "publicFlags": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "emailVerified": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "phoneVerified": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "accountCreatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "guilds": {
+            "type": "array",
+            "description": "Only when `include` contains `guilds`.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Guild ID (snowflake)"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "owner": {
+                  "type": "boolean"
+                },
+                "permissions": {
+                  "type": "string",
+                  "description": "Permission bitfield as a decimal string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "owner",
+                "permissions"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "description": "Discord identity of a widget-verified user."
+      },
+      "MembershipBatchItemError": {
+        "type": "object",
+        "properties": {
+          "discordUserId": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "MEMBER_NOT_FOUND",
+              "RATE_LIMITED",
+              "DISCORD_ERROR"
+            ]
+          },
+          "retryAfterMs": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "discordUserId",
+          "error",
+          "code"
+        ]
+      },
+      "MembershipBatchResult": {
+        "type": "object",
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/MembershipResult"
+                },
+                {
+                  "$ref": "#/components/schemas/MembershipBatchItemError"
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "results"
+        ]
       }
     }
   },
@@ -809,177 +980,88 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "valid": {
-                      "type": "boolean"
-                    },
-                    "autoPull": {
+                  "oneOf": [
+                    {
                       "type": "object",
                       "properties": {
-                        "attempted": {
-                          "type": "boolean"
+                        "valid": {
+                          "type": "boolean",
+                          "const": true
                         },
-                        "result": {
-                          "type": [
-                            "string",
-                            "null"
+                        "autoPull": {
+                          "type": "object",
+                          "properties": {
+                            "attempted": {
+                              "type": "boolean"
+                            },
+                            "result": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "enum": [
+                                "joined",
+                                "already_member",
+                                "failed",
+                                null
+                              ]
+                            },
+                            "reason": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "attempted",
+                            "result",
+                            "reason"
                           ],
-                          "enum": [
-                            "joined",
-                            "already_member",
-                            "failed",
-                            null
-                          ]
+                          "description": "Outcome of the widget auto-pull for this sign-in (attempted=false when auto-pull is off). Every sign-in re-adds a member who left the target guild."
                         },
-                        "reason": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
+                        "user": {
+                          "$ref": "#/components/schemas/VerifiedWidgetUser"
+                        },
+                        "serverId": {
+                          "type": "string"
+                        },
+                        "discordGuildId": {
+                          "type": "string"
+                        },
+                        "issuedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "expiresAt": {
+                          "type": "string",
+                          "format": "date-time"
                         }
                       },
                       "required": [
-                        "attempted",
-                        "result",
-                        "reason"
-                      ],
-                      "description": "Outcome of the widget auto-pull for this sign-in (attempted=false when auto-pull is off). Every sign-in re-adds a member who left the target guild."
+                        "valid",
+                        "user"
+                      ]
                     },
-                    "user": {
+                    {
                       "type": "object",
                       "properties": {
-                        "id": {
-                          "type": "string",
-                          "description": "Discord user ID (snowflake)"
+                        "valid": {
+                          "type": "boolean",
+                          "const": false
                         },
-                        "username": {
+                        "error": {
                           "type": "string"
                         },
-                        "avatar": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "globalName": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "discriminator": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "banner": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "accentColor": {
-                          "type": [
-                            "integer",
-                            "null"
-                          ]
-                        },
-                        "locale": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "mfaEnabled": {
-                          "type": [
-                            "boolean",
-                            "null"
-                          ]
-                        },
-                        "premiumType": {
-                          "type": [
-                            "integer",
-                            "null"
-                          ]
-                        },
-                        "publicFlags": {
-                          "type": [
-                            "integer",
-                            "null"
-                          ]
-                        },
-                        "email": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "emailVerified": {
-                          "type": [
-                            "boolean",
-                            "null"
-                          ]
-                        },
-                        "phoneVerified": {
-                          "type": [
-                            "boolean",
-                            "null"
-                          ]
-                        },
-                        "accountCreatedAt": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "guilds": {
-                          "type": "array",
-                          "description": "Only when `include` contains `guilds`.",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "id": {
-                                "type": "string",
-                                "description": "Guild ID (snowflake)"
-                              },
-                              "name": {
-                                "type": "string"
-                              },
-                              "owner": {
-                                "type": "boolean"
-                              },
-                              "permissions": {
-                                "type": "string",
-                                "description": "Permission bitfield as a decimal string"
-                              }
-                            },
-                            "required": [
-                              "id",
-                              "name",
-                              "owner",
-                              "permissions"
-                            ]
-                          }
+                        "code": {
+                          "type": "string"
                         }
-                      }
-                    },
-                    "serverId": {
-                      "type": "string"
-                    },
-                    "discordGuildId": {
-                      "type": "string"
-                    },
-                    "issuedAt": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "expiresAt": {
-                      "type": "string",
-                      "format": "date-time"
+                      },
+                      "required": [
+                        "valid"
+                      ]
                     }
-                  }
+                  ]
                 }
               }
             }
@@ -1391,49 +1473,7 @@
                       "$ref": "#/components/schemas/MembershipResult"
                     },
                     {
-                      "type": "object",
-                      "properties": {
-                        "results": {
-                          "type": "array",
-                          "items": {
-                            "oneOf": [
-                              {
-                                "$ref": "#/components/schemas/MembershipResult"
-                              },
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "discordUserId": {
-                                    "type": "string"
-                                  },
-                                  "error": {
-                                    "type": "string"
-                                  },
-                                  "code": {
-                                    "type": "string",
-                                    "enum": [
-                                      "MEMBER_NOT_FOUND",
-                                      "RATE_LIMITED",
-                                      "DISCORD_ERROR"
-                                    ]
-                                  },
-                                  "retryAfterMs": {
-                                    "type": "integer"
-                                  }
-                                },
-                                "required": [
-                                  "discordUserId",
-                                  "error",
-                                  "code"
-                                ]
-                              }
-                            ]
-                          }
-                        }
-                      },
-                      "required": [
-                        "results"
-                      ]
+                      "$ref": "#/components/schemas/MembershipBatchResult"
                     }
                   ]
                 }

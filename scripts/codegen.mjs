@@ -128,6 +128,17 @@ function tsType(s, indent = "") {
   if (s.$ref) return refName(s.$ref);
   if (s.const !== undefined) return JSON.stringify(s.const);
   if (s.enum) return s.enum.map((v) => JSON.stringify(v)).join(" | ");
+  if ((s.oneOf || s.anyOf) && s.properties) {
+    // Base object plus variants that only add properties/required (e.g. "exactly one of token | id | ids"):
+    // emit one full object per variant. For oneOf, keys another variant requires become `?: never`.
+    const { oneOf, anyOf, ...base } = s;
+    const vs = oneOf ?? anyOf;
+    const allReq = vs.flatMap((v) => v.required ?? []);
+    return vs.map((v) => {
+      const req = [...(base.required ?? []), ...(v.required ?? [])];
+      return tsType({ ...base, properties: { ...base.properties, ...v.properties }, required: req, "x-never": oneOf ? allReq.filter((k) => !req.includes(k)) : [] }, indent);
+    }).join(" | ");
+  }
   if (s.oneOf || s.anyOf) return (s.oneOf ?? s.anyOf).map((x) => tsType(x, indent)).join(" | ");
   if (s.allOf) return s.allOf.map((x) => tsType(x, indent)).join(" & ");
   const types = Array.isArray(s.type) ? s.type : [s.type ?? (s.properties ? "object" : s.items ? "array" : undefined)];
@@ -151,8 +162,10 @@ function objType(s, indent) {
   if (!keys.length) return "JsonObject";
   const req = new Set(s.required ?? []);
   const inner = indent + "  ";
+  const never = new Set(s["x-never"] ?? []);
   const lines = keys.map((k) => {
     const p = props[k];
+    if (never.has(k)) return `${inner}${k}?: never;`;
     const doc = p.description ? `${inner}/** ${String(p.description).replace(/\*\//g, "*\\/").replace(/\n+/g, " ")} */\n` : "";
     return `${doc}${inner}${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}${req.has(k) ? "" : "?"}: ${tsType(p, inner)};`;
   });

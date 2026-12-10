@@ -88,6 +88,45 @@ export type MembershipResult = {
   reconsentUrl?: string;
 };
 
+export type VerifiedWidgetUser = {
+  /** Discord user ID (snowflake) */
+  id: string;
+  username?: string;
+  avatar?: string | null;
+  globalName?: string | null;
+  discriminator?: string | null;
+  banner?: string | null;
+  accentColor?: number | null;
+  locale?: string | null;
+  mfaEnabled?: boolean | null;
+  premiumType?: number | null;
+  publicFlags?: number | null;
+  email?: string | null;
+  emailVerified?: boolean | null;
+  phoneVerified?: boolean | null;
+  accountCreatedAt?: string | null;
+  /** Only when `include` contains `guilds`. */
+  guilds?: Array<{
+    /** Guild ID (snowflake) */
+    id: string;
+    name: string;
+    owner: boolean;
+    /** Permission bitfield as a decimal string */
+    permissions: string;
+  }>;
+};
+
+export type MembershipBatchItemError = {
+  discordUserId: string;
+  error: string;
+  code: "MEMBER_NOT_FOUND" | "RATE_LIMITED" | "DISCORD_ERROR";
+  retryAfterMs?: number;
+};
+
+export type MembershipBatchResult = {
+  results: Array<MembershipResult | MembershipBatchItemError>;
+};
+
 /** Webhook `member.verified`: A member completed verification */
 export type MemberVerifiedEvent = {
   /** Unique event id (evt_...); use it to de-duplicate retries */
@@ -281,44 +320,22 @@ export type WidgetVerifyTokenBody = {
 };
 
 export type WidgetVerifyTokenResponse = {
-  valid?: boolean;
+  valid: true;
   /** Outcome of the widget auto-pull for this sign-in (attempted=false when auto-pull is off). Every sign-in re-adds a member who left the target guild. */
   autoPull?: {
     attempted: boolean;
     result: "joined" | "already_member" | "failed" | null;
     reason: string | null;
   };
-  user?: {
-    /** Discord user ID (snowflake) */
-    id?: string;
-    username?: string;
-    avatar?: string | null;
-    globalName?: string | null;
-    discriminator?: string | null;
-    banner?: string | null;
-    accentColor?: number | null;
-    locale?: string | null;
-    mfaEnabled?: boolean | null;
-    premiumType?: number | null;
-    publicFlags?: number | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    phoneVerified?: boolean | null;
-    accountCreatedAt?: string | null;
-    /** Only when `include` contains `guilds`. */
-    guilds?: Array<{
-      /** Guild ID (snowflake) */
-      id: string;
-      name: string;
-      owner: boolean;
-      /** Permission bitfield as a decimal string */
-      permissions: string;
-    }>;
-  };
+  user: VerifiedWidgetUser;
   serverId?: string;
   discordGuildId?: string;
   issuedAt?: string;
   expiresAt?: string;
+} | {
+  valid: false;
+  error?: string;
+  code?: string;
 };
 
 /** Params for `widget.accessToken` (POST /api/v1/widget/access-token). */
@@ -374,16 +391,37 @@ export type WidgetRefreshTokenResponse = {
 export type WidgetCheckMembershipParams = {
 };
 
-export type WidgetCheckMembershipBody = unknown | unknown | unknown;
-
-export type WidgetCheckMembershipResponse = MembershipResult | {
-  results: Array<MembershipResult | {
-    discordUserId: string;
-    error: string;
-    code: "MEMBER_NOT_FOUND" | "RATE_LIMITED" | "DISCORD_ERROR";
-    retryAfterMs?: number;
-  }>;
+export type WidgetCheckMembershipBody = {
+  /** Widget JWT (verified like /widget/verify-token). */
+  token: string;
+  discordUserId?: never;
+  discordUserIds?: never;
+  /** Guild to check (any guild, not only your servers). */
+  guildId: string;
+  roleIds?: Array<string>;
+  /** any: holds at least one roleId; all: holds every roleId. */
+  match?: "any" | "all";
+} | {
+  token?: never;
+  discordUserId: string;
+  discordUserIds?: never;
+  /** Guild to check (any guild, not only your servers). */
+  guildId: string;
+  roleIds?: Array<string>;
+  /** any: holds at least one roleId; all: holds every roleId. */
+  match?: "any" | "all";
+} | {
+  token?: never;
+  discordUserId?: never;
+  discordUserIds: Array<string>;
+  /** Guild to check (any guild, not only your servers). */
+  guildId: string;
+  roleIds?: Array<string>;
+  /** any: holds at least one roleId; all: holds every roleId. */
+  match?: "any" | "all";
 };
+
+export type WidgetCheckMembershipResponse = MembershipResult | MembershipBatchResult;
 
 /** Params for `account.get` (GET /api/v1/account). */
 export type AccountGetParams = {

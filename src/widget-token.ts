@@ -16,8 +16,12 @@ export interface WidgetTokenClaims {
   eml?: string | null;
   gn?: string | null;
   src?: string;
-  /** Email verified on Discord. */
+  /** Email verified on Discord (canonical claim). */
   emv?: boolean;
+  /** @deprecated Old alias of `emv`, still emitted. Read `emailVerified` instead. */
+  ev?: boolean;
+  /** Set by `verifyWidgetToken`: `emv ?? ev`. Not a JWT claim. */
+  emailVerified?: boolean;
   iss: string;
   aud: string | string[];
   exp: number;
@@ -89,5 +93,6 @@ export async function verifyWidgetToken(token: string, opts: VerifyWidgetTokenOp
   const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
   if (!aud.includes(WIDGET_JWT_AUDIENCE)) throw new VerificationError("Wrong audience");
   if (opts.serverId && claims.sid !== opts.serverId) throw new VerificationError("Token belongs to another server");
-  return claims;
+  const emailVerified = claims.emv ?? claims.ev;
+  return emailVerified === undefined ? claims : { ...claims, emailVerified };
 }

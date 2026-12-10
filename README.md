@@ -104,6 +104,7 @@ try {
 | `RateLimitError` | 429 without a plan body (`retryAfter`) |
 | `InternalServerError` | 5xx |
 | `APIConnectionError` / `APITimeoutError` | no response |
+| `ResponseParseError` | 2xx whose body is not JSON, e.g. a proxy page (`status`, `body`: first 500 chars) |
 | `AuthMissingError` | no API key configured |
 | `VerificationError` | webhook or widget token failed verification |
 
@@ -112,7 +113,7 @@ All extend `RestoreHubError`.
 ### Retries
 
 - **429**: retried up to `maxRetries` (default 3), sleeping for `Retry-After`. If the server asks for longer than
-  `maxRetryAfter` (default 60 s) the error is thrown instead. Plan gates (`PLAN_READ_ONLY`, `FEATURE_NOT_AVAILABLE`,
+  `maxRetryAfter` (default 5 s) the error is thrown instead. Plan gates (`PLAN_READ_ONLY`, `FEATURE_NOT_AVAILABLE`,
   `MAX_*_REACHED`) are never retried.
 - **5xx, 408, network errors**: retried with exponential backoff. This includes writes: every `POST`/`PUT`/`PATCH`/`DELETE`
   sends an `Idempotency-Key` header (a random UUID, the same on every retry of that call), and the API replays the
@@ -130,11 +131,38 @@ await rh.backups.create({ id }, { name: "nightly" }, {
 });
 ```
 
-On a request path (e.g. gating a page on guild membership), fail fast instead of retrying:
+### Calling while a user waits
+
+On a request path (a page load, a login, a button click), fail fast instead of retrying. `interactive: true`
+means `maxRetries: 0` and `timeout: 10_000` (explicit values still win). Set it per call, or on a client you
+only use for request paths:
 
 ```ts
-const m = await rh.widget.checkMembership({}, { serverId, discordUserId, guildId }, { maxRetries: 0, timeout: 3000 });
+const m = await rh.widget.checkMembership({}, { discordUserId, guildId }, { interactive: true });
 // m.inGuild / m.matched are null when they could not be determined; if m.needsReconsent, send the user to m.reconsentUrl
+
+const fast = new RestoreHub({ interactive: true });
+```
+
+Safe to call while a user waits (fast reads, one round trip):
+
+- `widget.verifyToken` (public), `verifyWidgetToken()` (local, no API call after the JWKS is cached)
+- `widget.checkMembership` for a single user, with `interactive: true` (Discord rate limits surface as a 429 instead of a wait)
+- `widget.accessToken`, `widget.refreshToken`, `widget.getConfig`
+- `apiKeys.me`, `servers.get`, `members.get`, `jobs.get`
+
+Not for request paths: batch membership checks (`checkMembershipBatch`, up to 100 users, 3 at a time), pulls, mass
+actions, backups and restores, and the `...All` iterators. Run those in a background job.
+
+### Membership checks: single or batch
+
+`checkMembership` takes exactly one of `token`, `discordUserId` or `discordUserIds`, and its return type follows
+the body:
+
+```ts
+const one = await rh.widget.checkMembership({}, { token, guildId, roleIds });       // MembershipResult
+const many = await rh.widget.checkMembershipBatch({ discordUserIds: ids, guildId }); // MembershipBatchResult
+for (const r of many.results) if ("code" in r) console.warn(r.discordUserId, r.code); // MembershipBatchItemError
 ```
 
 ## Webhooks
@@ -170,8 +198,16 @@ const claims = await verifyWidgetToken(token, { serverId: "srv_123" }); // RS256
 console.log(claims.sub); // Discord user id
 ```
 
+`claims.emailVerified` is the email-verified flag: the `emv` claim, or the deprecated `ev` alias for older tokens.
+
 Or ask the API, which also returns the user's profile and the auto-pull outcome:
-`await rh.widget.verifyToken({}, { token, include: ["guilds"] })`.
+
+```ts
+const r = await rh.widget.verifyToken({}, { token, include: ["guilds"] });
+if (r.valid) console.log(r.user.id, r.user.emailVerified); // r.user: VerifiedWidgetUser
+```
+
+An invalid or expired token throws `AuthenticationError` (401).
 
 ## Public operations (no API key)
 
@@ -188,16 +224,29 @@ Each method's doc comment says "Public: no API key needed." when it is one; `ope
 
 ```ts
 new RestoreHub({
-  apiKey: "rh_...",                         // default: process.env.RESTOREHUB_API_KEY
+  apiKey: "rh_...",                         // default: process.env.RESTOREHUB_API_KEY; null = no key, no env fallback
   baseUrl: "https://api.restorehub.net",    // default
   maxRetries: 3,
   timeout: 30_000,
-  maxRetryAfter: 60,
+  maxRetryAfter: 5,                         // seconds; a longer Retry-After throws instead of sleeping
+  interactive: false,                       // true: maxRetries 0, timeout 10s (see "Calling while a user waits")
   retryWrites: true,                        // retry writes (with Idempotency-Key) on 5xx/network errors
   fetch: customFetch,
   headers: { "X-Trace": "..." },
 });
 ```
+
+`fetch` is called as `fetch(url, init)` with `url` the full request URL as a **string** and `init` holding
+`method`, `headers`, `body` and `signal`. It must return a standard `Response`. Use it for proxies, tracing or tests:
+
+```ts
+const rh = new RestoreHub({
+  fetch: (url, init) => { console.log(init?.method, url); return fetch(url, init); },
+});
+```
+
+Pass `apiKey: null` to ignore `RESTOREHUB_API_KEY` (e.g. a public-only client in code that shares an environment
+with a keyed one); private operations then throw `AuthMissingError`.
 
 ## Development
 
