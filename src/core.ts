@@ -1,0 +1,205 @@
+import { operations, type OperationId } from "./generated/operations.js";
+import { AuthMissingError, APIConnectionError, APIError, APITimeoutError, PlanError, makeAPIError, retryAfterSeconds } from "./errors.js";
+
+export const VERSION = "1.0.0";
+export const DEFAULT_BASE_URL = "https://api.restorehub.net";
+
+export interface ClientOptions {
+  /** `rh_...` API key. Defaults to `process.env.RESTOREHUB_API_KEY`. */
+  apiKey?: string;
+  /** API origin. Default `https://api.restorehub.net`. Paths include `/api/v1`. */
+  baseUrl?: string;
+  /** Retries for 429, 5xx and network errors. Default 3. */
+  maxRetries?: number;
+  /** Per-attempt timeout in ms. Default 30000. */
+  timeout?: number;
+  /** Longest `Retry-After` (seconds) the client will sleep for. Longer waits throw. Default 60. */
+  maxRetryAfter?: number;
+  /** Custom fetch (tests, proxies). Defaults to global fetch. */
+  fetch?: typeof fetch;
+  /** Extra headers on every request. */
+  headers?: Record<string, string>;
+}
+
+export interface RequestOptions {
+  /** Extra query params not in the spec (e.g. `actor` on the audit log). */
+  query?: Record<string, string | number | boolean | undefined>;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+  timeout?: number;
+  maxRetries?: number;
+}
+
+export interface RawRequest {
+  method: string;
+  path: string;
+  query?: Record<string, unknown>;
+  body?: unknown;
+  /** Send without the Authorization header. */
+  public?: boolean;
+  /** Body encoding. Default JSON. */
+  bodyType?: string | null;
+  /** Retry network errors and 5xx even for non-GET. Default: only GET/HEAD. */
+  idempotent?: boolean;
+}
+
+/** What generated resource classes need from the client. */
+export interface Requester {
+  call(op: OperationId, params: Record<string, unknown>, body: unknown, options?: RequestOptions): Promise<unknown>;
+  paginate(op: OperationId, params: Record<string, unknown>, options?: RequestOptions): AsyncIterable<any>;
+}
+
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => { clearTimeout(t); reject(signal.reason); }, { once: true });
+  });
+
+export class BaseClient implements Requester {
+  readonly apiKey: string | undefined;
+  readonly baseUrl: string;
+  readonly maxRetries: number;
+  readonly timeout: number;
+  readonly maxRetryAfter: number;
+  private readonly fetchImpl: typeof fetch;
+  private readonly defaultHeaders: Record<string, string>;
+
+  constructor(opts: ClientOptions = {}) {
+    this.apiKey = opts.apiKey ?? (typeof process !== "undefined" ? process.env?.RESTOREHUB_API_KEY : undefined);
+    this.baseUrl = (opts.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+    this.maxRetries = opts.maxRetries ?? 3;
+    this.timeout = opts.timeout ?? 30_000;
+    this.maxRetryAfter = opts.maxRetryAfter ?? 60;
+    this.fetchImpl = opts.fetch ?? globalThis.fetch.bind(globalThis);
+    this.defaultHeaders = opts.headers ?? {};
+  }
+
+  /** Call any endpoint. `path` is relative to the origin, e.g. `/api/v1/servers`. */
+  async request<T = any>(req: RawRequest, options: RequestOptions = {}): Promise<T> {
+    const url = new URL(this.baseUrl + (req.path.startsWith("/") ? req.path : `/${req.path}`));
+    for (const [k, v] of Object.entries({ ...req.query, ...options.query })) {
+      if (v === undefined || v === null) continue;
+      if (Array.isArray(v)) for (const x of v) url.searchParams.append(k, String(x));
+      else url.searchParams.set(k, String(v));
+    }
+    const method = req.method.toUpperCase();
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      "User-Agent": `restorehub-sdk-js/${VERSION}`,
+      ...this.defaultHeaders,
+      ...options.headers,
+    };
+    if (!req.public) {
+      if (!this.apiKey) throw new AuthMissingError();
+      headers.Authorization = `Bearer ${this.apiKey}`;
+    }
+    let body: string | undefined;
+    if (req.body !== undefined && method !== "GET") {
+      if (req.bodyType === "application/x-www-form-urlencoded") {
+        headers["Content-Type"] = req.bodyType;
+        body = new URLSearchParams(req.body as Record<string, string>).toString();
+      } else {
+        headers["Content-Type"] = "application/json";
+        body = JSON.stringify(req.body);
+      }
+    }
+    const idempotent = req.idempotent ?? (method === "GET" || method === "HEAD");
+    const maxRetries = options.maxRetries ?? this.maxRetries;
+    const timeout = options.timeout ?? this.timeout;
+
+    for (let attempt = 0; ; attempt++) {
+      const ctrl = new AbortController();
+      const onAbort = () => ctrl.abort(options.signal?.reason);
+      options.signal?.addEventListener("abort", onAbort, { once: true });
+      const timer = setTimeout(() => ctrl.abort(new APITimeoutError(`Request timed out after ${timeout}ms`)), timeout);
+      let res: Response;
+      try {
+        res = await this.fetchImpl(url, { method, headers, body, signal: ctrl.signal });
+      } catch (err) {
+        clearTimeout(timer);
+        options.signal?.removeEventListener("abort", onAbort);
+        if (options.signal?.aborted) throw err;
+        const e = err instanceof APITimeoutError ? err : ctrl.signal.reason instanceof APITimeoutError ? ctrl.signal.reason : new APIConnectionError(`Network error: ${(err as Error)?.message ?? err}`, { cause: err });
+        // A write that may have reached the server is not retried (AGENTS.md: re-fetch state first).
+        if (idempotent && attempt < maxRetries) { await sleep(backoff(attempt), options.signal); continue; }
+        throw e;
+      }
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+
+      const text = await res.text();
+      let parsed: unknown = text;
+      if (text) { try { parsed = JSON.parse(text); } catch { /* keep text */ } } else parsed = undefined;
+      if (res.ok) return parsed as T;
+
+      const error = makeAPIError(res.status, parsed, res.headers);
+      if (attempt < maxRetries && this.shouldRetry(error, idempotent)) {
+        const ra = retryAfterSeconds(res.headers, parsed);
+        if (ra !== undefined && ra > this.maxRetryAfter) throw error;
+        await sleep(ra !== undefined ? ra * 1000 : backoff(attempt), options.signal);
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  private shouldRetry(e: APIError, idempotent: boolean): boolean {
+    if (e.status === 429) {
+      // Plan gates and read-only plans never clear by waiting; cooldowns and rate limits do.
+      if (e instanceof PlanError) return e.code === "RATE_LIMITED" || e.code === "COOLDOWN_ACTIVE" || e.code === "PULL_COOLDOWN_ACTIVE";
+      return true; // 429 means the request was rejected, so a retry cannot double-apply.
+    }
+    return idempotent && (e.status === 408 || e.status >= 500);
+  }
+
+  async call(op: OperationId, params: Record<string, unknown> = {}, body?: unknown, options?: RequestOptions): Promise<unknown> {
+    const info = operations[op];
+    let path: string = info.path;
+    for (const p of info.pathParams) {
+      const v = params[p];
+      if (v === undefined || v === null || v === "") throw new TypeError(`${op}: missing path parameter "${p}"`);
+      path = path.replace(`{${p}}`, encodeURIComponent(String(v)));
+    }
+    const query: Record<string, unknown> = {};
+    for (const q of info.queryParams) if (params[q] !== undefined) query[q] = params[q];
+    return this.request({ method: info.method, path, query, body, public: info.public, bodyType: info.bodyType }, options);
+  }
+
+  /**
+   * Iterate every item of a paginated list. Handles both shapes the API uses:
+   * `{ items, nextCursor }` / `{ data, pagination: { nextCursor } }` (cursor) and
+   * `{ data, pagination: { page, totalPages } }` (page).
+   */
+  async *paginate(op: OperationId, params: Record<string, unknown> = {}, options?: RequestOptions): AsyncGenerator<any> {
+    const info = operations[op];
+    let p = { ...params };
+    for (;;) {
+      const page = (await this.call(op, p, undefined, options)) as any;
+      const items = extractItems(page);
+      yield* items;
+      const pag = page?.pagination ?? page?.data?.pagination ?? page;
+      const cursor = pag?.nextCursor ?? page?.nextCursor;
+      if (info.paginate === "cursor" || (cursor && info.queryParams.includes("cursor" as never))) {
+        if (!cursor) return;
+        p = { ...p, cursor };
+        continue;
+      }
+      const current = Number(pag?.page ?? p.page ?? 1);
+      const total = Number(pag?.totalPages);
+      if (!items.length || (Number.isFinite(total) ? current >= total : items.length < Number(pag?.limit ?? p.limit ?? 25))) return;
+      p = { ...p, page: current + 1 };
+    }
+  }
+}
+
+function extractItems(page: any): any[] {
+  if (Array.isArray(page)) return page;
+  for (const c of [page?.items, page?.data, page?.data?.items, page?.results]) if (Array.isArray(c)) return c;
+  if (page?.data && typeof page.data === "object") {
+    const arr = Object.values(page.data).find(Array.isArray);
+    if (arr) return arr as any[];
+  }
+  return [];
+}
+
+const backoff = (attempt: number) => Math.min(8000, 500 * 2 ** attempt) * (0.75 + Math.random() * 0.5);
