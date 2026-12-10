@@ -180,7 +180,7 @@ means `maxRetries: 0` and `timeout: 10_000` (explicit values still win). Set it 
 only use for request paths:
 
 ```ts
-const m = await rh.widget.checkMembership({}, { discordUserId, guildId }, { interactive: true });
+const m = await rh.members.checkMembership({ discordUserId, guildId }, { interactive: true });
 // m.inGuild / m.matched are null when they could not be determined; if m.needsReconsent, send the user to m.reconsentUrl
 
 const fast = new RestoreHub({ interactive: true });
@@ -189,7 +189,7 @@ const fast = new RestoreHub({ interactive: true });
 Safe to call while a user waits (fast reads, one round trip):
 
 - `widget.verifyToken` (public), `verifyWidgetToken()` (local, no API call after the JWKS is cached)
-- `widget.checkMembership` for a single user, with `interactive: true` (Discord rate limits surface as a 429 instead of a wait)
+- `members.checkMembership` for a single user, with `interactive: true` (Discord rate limits surface as a 429 instead of a wait)
 - `widget.accessToken`, `widget.refreshToken`, `widget.getConfig`
 - `apiKeys.me`, `servers.get`, `members.get`, `jobs.get`
 
@@ -199,11 +199,11 @@ actions, backups and restores, and the `...All` iterators. Run those in a backgr
 ### Membership checks: single or batch
 
 `checkMembership` takes exactly one of `token`, `discordUserId` or `discordUserIds`, and its return type follows
-the body:
+the body. `widget.checkMembership` still works as a deprecated alias:
 
 ```ts
-const one = await rh.widget.checkMembership({}, { token, guildId, roleIds });       // MembershipResult
-const many = await rh.widget.checkMembershipBatch({ discordUserIds: ids, guildId }); // MembershipBatchResult
+const one = await rh.members.checkMembership({ token, guildId, roleIds });       // MembershipResult
+const many = await rh.members.checkMembershipBatch({ discordUserIds: ids, guildId }); // MembershipBatchResult
 for (const r of many.results) if ("code" in r) console.warn(r.discordUserId, r.code); // MembershipBatchItemError
 ```
 
@@ -229,9 +229,9 @@ app.post("/webhooks/restorehub", express.raw({ type: "application/json" }), (req
 then returns the parsed event. Get a secret with `await rh.webhooks.rotateSecret(serverId)`. `signWebhook()` builds
 a valid header for tests.
 
-## Widget tokens
+## Widget tokens (deprecated)
 
-Check the JWT your front end got from the widget, on your server:
+The widget is deprecated. New integrations should use [Login with Restore Hub](#login-with-restore-hub-oidc) and `oauth.verifyIdToken()`. For existing widget integrations, check the JWT on your server:
 
 ```ts
 import { verifyWidgetToken } from "@restorehub/sdk";

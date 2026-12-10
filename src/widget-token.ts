@@ -93,6 +93,7 @@ export async function verifyRs256Jwt<T extends { exp?: unknown; nbf?: unknown }>
 
 /**
  * Verify a widget JWT locally (RS256 against the public JWKS) and return its claims.
+ * @deprecated The widget is deprecated. Use Login with Restore Hub: `oauth.verifyIdToken()`.
  * Throws `VerificationError`. For the full identity plus `autoPull`, call
  * `client.widget.verifyToken({}, { token })` instead.
  */

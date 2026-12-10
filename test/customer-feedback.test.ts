@@ -10,7 +10,20 @@ const key = "rh_test_key";
 const guildId = "123456789012345678";
 const uid = "234567890123456789";
 
-describe("widget.checkMembership", () => {
+describe("members.checkMembership", () => {
+  it("posts to /api/v1/members/membership, single and batch", async () => {
+    const m = mockFetch({ body: { inGuild: true } }, { body: { results: [] } });
+    const rh = new RestoreHub({ apiKey: key, fetch: m.fetch });
+    const single = await rh.members.checkMembership({ discordUserId: uid, guildId });
+    expectTypeOf(single).toEqualTypeOf<MembershipResult>();
+    const batch = await rh.members.checkMembershipBatch({ discordUserIds: [uid], guildId });
+    expectTypeOf(batch).toEqualTypeOf<MembershipBatchResult>();
+    expect(m.calls.map((c) => [c.init.method, c.url.pathname])).toEqual([["POST", "/api/v1/members/membership"], ["POST", "/api/v1/members/membership"]]);
+    expect(JSON.parse(String(m.calls[1]!.init.body))).toEqual({ discordUserIds: [uid], guildId });
+  });
+});
+
+describe("widget.checkMembership (deprecated)", () => {
   it("types the result by body and sends the batch body", async () => {
     const m = mockFetch({ body: { inGuild: true } }, { body: { results: [] } }, { body: { results: [] } });
     const rh = new RestoreHub({ apiKey: key, fetch: m.fetch });

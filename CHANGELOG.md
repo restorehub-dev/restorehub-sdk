@@ -15,7 +15,13 @@ All notable changes to this project are documented here. The format follows
   `oauth.verifyIdToken()` (RS256 via the issuer JWKS, checks `iss`, `aud`, `exp`, `nonce`) and `oauth.userinfo()`.
 - `OAuthError` (`error`, `errorDescription`, `status`) for token and userinfo errors.
 - Exported types `TokenResponse`, `IdTokenClaims`, `UserInfo`.
+- `members.checkMembership(body)` and `members.checkMembershipBatch(body)` (POST `/api/v1/members/membership`).
 - README leads with Login with Restore Hub.
+
+### Deprecated
+
+- The widget. `verifyWidgetToken()` and `widget.verifyToken()`: use `oauth.verifyIdToken()` / `oauth.userinfo()`.
+  `widget.checkMembership()` / `widget.checkMembershipBatch()`: use `members.checkMembership()` / `members.checkMembershipBatch()`.
 
 ## [1.2.0] - 2026-12-10
 

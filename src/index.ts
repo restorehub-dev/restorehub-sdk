@@ -1,4 +1,4 @@
-export { RestoreHub, WebhooksResource, WidgetResource, type MembershipCheckBody, type MembershipBatchBody } from "./client.js";
+export { RestoreHub, WebhooksResource, WidgetResource, MembersResource, type MembershipCheckBody, type MembershipBatchBody } from "./client.js";
 export { BaseClient, VERSION, DEFAULT_BASE_URL, type ClientOptions, type RequestOptions, type RawRequest } from "./core.js";
 export * from "./errors.js";
 export { verifyWebhook, signWebhook, parseSignatureHeader, SIGNATURE_HEADER } from "./webhooks.js";

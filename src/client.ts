@@ -19,8 +19,19 @@ export type MembershipCheckBody = Exclude<T.WidgetCheckMembershipBody, { discord
 /** `checkMembership` body for up to 100 users (`discordUserIds`). */
 export type MembershipBatchBody = Extract<T.WidgetCheckMembershipBody, { discordUserIds: string[] }>;
 
-/** Widget operations, with `checkMembership` typed by body: single check or batch. */
+/**
+ * Widget operations. The widget is deprecated: use Login with Restore Hub (`oauth` helpers)
+ * and `members.checkMembership`.
+ */
 export class WidgetResource extends R.WidgetResource {
+  /** @deprecated The widget is deprecated. Use `oauth.verifyIdToken()` / `oauth.userinfo()` (Login with Restore Hub). */
+  override verifyToken(params: T.WidgetVerifyTokenParams, body: T.WidgetVerifyTokenBody, options?: RequestOptions): Promise<T.WidgetVerifyTokenResponse> {
+    return super.verifyToken(params, body, options);
+  }
+
+  /** @deprecated Use `members.checkMembership()` (POST /api/v1/members/membership). */
+  override checkMembership(params: T.WidgetCheckMembershipParams, body: MembershipBatchBody, options?: RequestOptions): Promise<T.MembershipBatchResult>;
+  /** @deprecated Use `members.checkMembership()` (POST /api/v1/members/membership). */
   override checkMembership(params: T.WidgetCheckMembershipParams, body: MembershipBatchBody, options?: RequestOptions): Promise<T.MembershipBatchResult>;
   override checkMembership(params: T.WidgetCheckMembershipParams, body: MembershipCheckBody, options?: RequestOptions): Promise<T.MembershipResult>;
   override checkMembership(params: T.WidgetCheckMembershipParams, body: T.WidgetCheckMembershipBody, options?: RequestOptions): Promise<T.WidgetCheckMembershipResponse>;
@@ -28,9 +39,24 @@ export class WidgetResource extends R.WidgetResource {
     return super.checkMembership(params, body, options);
   }
 
-  /** Check up to 100 users in one call. Returns `{ results }`; failed items carry `code`. Scope `members:read`. */
+  /** @deprecated Use `members.checkMembershipBatch()`. */
   checkMembershipBatch(body: Omit<MembershipBatchBody, "token" | "discordUserId">, options?: RequestOptions): Promise<T.MembershipBatchResult> {
     return this.checkMembership({}, body as MembershipBatchBody, options);
+  }
+}
+
+/** Members, plus `checkMembership` (POST /api/v1/members/membership, scope `members:read`). */
+export class MembersResource extends R.MembersResource {
+  /** Is this Discord user (or these up to 100 users) verified on, and in, your server? */
+  checkMembership(body: MembershipBatchBody, options?: RequestOptions): Promise<T.MembershipBatchResult>;
+  checkMembership(body: MembershipCheckBody, options?: RequestOptions): Promise<T.MembershipResult>;
+  checkMembership(body: T.WidgetCheckMembershipBody, options?: RequestOptions): Promise<T.WidgetCheckMembershipResponse> {
+    return (this.client as BaseClient).request({ method: "POST", path: "/api/v1/members/membership", body }, options) as Promise<T.WidgetCheckMembershipResponse>;
+  }
+
+  /** Check up to 100 users in one call. Returns `{ results }`; failed items carry `code`. */
+  checkMembershipBatch(body: Omit<MembershipBatchBody, "token" | "discordUserId">, options?: RequestOptions): Promise<T.MembershipBatchResult> {
+    return this.checkMembership(body as MembershipBatchBody, options);
   }
 }
 
@@ -49,7 +75,7 @@ export class RestoreHub extends BaseClient {
   readonly servers = new R.ServersResource(this);
   readonly analytics = new R.AnalyticsResource(this);
   readonly serverConfig = new R.ServerConfigResource(this);
-  readonly members = new R.MembersResource(this);
+  readonly members = new MembersResource(this);
   readonly jobs = new R.JobsResource(this);
   readonly bots = new R.BotsResource(this);
   readonly backups = new R.BackupsResource(this);
