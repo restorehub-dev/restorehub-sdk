@@ -263,7 +263,11 @@
             "type": "string"
           },
           "inGuild": {
-            "type": "boolean"
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "null when membership could not be determined (e.g. the member's OAuth grant needs reconsent)."
           },
           "roles": {
             "type": [

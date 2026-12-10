@@ -16,6 +16,8 @@ export interface WidgetTokenClaims {
   eml?: string | null;
   gn?: string | null;
   src?: string;
+  /** Email verified on Discord. */
+  emv?: boolean;
   iss: string;
   aud: string | string[];
   exp: number;

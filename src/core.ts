@@ -1,7 +1,7 @@
 import { operations, type OperationId } from "./generated/operations.js";
 import { AuthMissingError, APIConnectionError, APIError, APITimeoutError, PlanError, makeAPIError, retryAfterSeconds } from "./errors.js";
 
-export const VERSION = "1.0.0";
+export const VERSION = "1.1.0";
 export const DEFAULT_BASE_URL = "https://api.restorehub.net";
 
 export interface ClientOptions {
@@ -15,6 +15,8 @@ export interface ClientOptions {
   timeout?: number;
   /** Longest `Retry-After` (seconds) the client will sleep for. Longer waits throw. Default 60. */
   maxRetryAfter?: number;
+  /** Retry POST/PUT/PATCH/DELETE on 5xx/408/network errors (safe: each call sends one `Idempotency-Key`). Default true. */
+  retryWrites?: boolean;
   /** Custom fetch (tests, proxies). Defaults to global fetch. */
   fetch?: typeof fetch;
   /** Extra headers on every request. */
@@ -28,6 +30,9 @@ export interface RequestOptions {
   signal?: AbortSignal;
   timeout?: number;
   maxRetries?: number;
+  maxRetryAfter?: number;
+  /** `Idempotency-Key` for this write. Default: a random UUID, reused across its retries. */
+  idempotencyKey?: string;
 }
 
 export interface RawRequest {
@@ -39,7 +44,7 @@ export interface RawRequest {
   public?: boolean;
   /** Body encoding. Default JSON. */
   bodyType?: string | null;
-  /** Retry network errors and 5xx even for non-GET. Default: only GET/HEAD. */
+  /** Retry network errors and 5xx. Default: GET/HEAD always, writes when `retryWrites`. */
   idempotent?: boolean;
 }
 
@@ -61,6 +66,7 @@ export class BaseClient implements Requester {
   readonly maxRetries: number;
   readonly timeout: number;
   readonly maxRetryAfter: number;
+  readonly retryWrites: boolean;
   private readonly fetchImpl: typeof fetch;
   private readonly defaultHeaders: Record<string, string>;
 
@@ -70,6 +76,7 @@ export class BaseClient implements Requester {
     this.maxRetries = opts.maxRetries ?? 3;
     this.timeout = opts.timeout ?? 30_000;
     this.maxRetryAfter = opts.maxRetryAfter ?? 60;
+    this.retryWrites = opts.retryWrites ?? true;
     this.fetchImpl = opts.fetch ?? globalThis.fetch.bind(globalThis);
     this.defaultHeaders = opts.headers ?? {};
   }
@@ -103,7 +110,10 @@ export class BaseClient implements Requester {
         body = JSON.stringify(req.body);
       }
     }
-    const idempotent = req.idempotent ?? (method === "GET" || method === "HEAD");
+    const isWrite = ["POST", "PUT", "PATCH", "DELETE"].includes(method);
+    if (isWrite) headers["Idempotency-Key"] = options.idempotencyKey ?? headers["Idempotency-Key"] ?? crypto.randomUUID();
+    const idempotent = req.idempotent ?? (!isWrite || this.retryWrites);
+    const maxRetryAfter = options.maxRetryAfter ?? this.maxRetryAfter;
     const maxRetries = options.maxRetries ?? this.maxRetries;
     const timeout = options.timeout ?? this.timeout;
 
@@ -120,7 +130,7 @@ export class BaseClient implements Requester {
         options.signal?.removeEventListener("abort", onAbort);
         if (options.signal?.aborted) throw err;
         const e = err instanceof APITimeoutError ? err : ctrl.signal.reason instanceof APITimeoutError ? ctrl.signal.reason : new APIConnectionError(`Network error: ${(err as Error)?.message ?? err}`, { cause: err });
-        // A write that may have reached the server is not retried (AGENTS.md: re-fetch state first).
+        // Writes are retried only when retryWrites is on; the Idempotency-Key makes the server replay, not re-apply.
         if (idempotent && attempt < maxRetries) { await sleep(backoff(attempt), options.signal); continue; }
         throw e;
       }
@@ -135,7 +145,7 @@ export class BaseClient implements Requester {
       const error = makeAPIError(res.status, parsed, res.headers);
       if (attempt < maxRetries && this.shouldRetry(error, idempotent)) {
         const ra = retryAfterSeconds(res.headers, parsed);
-        if (ra !== undefined && ra > this.maxRetryAfter) throw error;
+        if (ra !== undefined && ra > maxRetryAfter) throw error;
         await sleep(ra !== undefined ? ra * 1000 : backoff(attempt), options.signal);
         continue;
       }

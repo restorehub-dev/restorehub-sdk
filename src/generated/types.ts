@@ -75,7 +75,8 @@ export type Pagination = {
 
 export type MembershipResult = {
   discordUserId: string;
-  inGuild: boolean;
+  /** null when membership could not be determined (e.g. the member's OAuth grant needs reconsent). */
+  inGuild: boolean | null;
   /** Role ids held in the guild; null when they could not be read. */
   roles: Array<string> | null;
   /** inGuild and roleIds match (or just inGuild when no roleIds). null when roles were requested but unreadable. */

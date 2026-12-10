@@ -114,8 +114,28 @@ All extend `RestoreHubError`.
 - **429**: retried up to `maxRetries` (default 3), sleeping for `Retry-After`. If the server asks for longer than
   `maxRetryAfter` (default 60 s) the error is thrown instead. Plan gates (`PLAN_READ_ONLY`, `FEATURE_NOT_AVAILABLE`,
   `MAX_*_REACHED`) are never retried.
-- **5xx, 408, network errors**: retried with exponential backoff for `GET` only. Writes are not retried, because
-  the API is not idempotency-key aware: re-fetch state and decide.
+- **5xx, 408, network errors**: retried with exponential backoff. This includes writes: every `POST`/`PUT`/`PATCH`/`DELETE`
+  sends an `Idempotency-Key` header (a random UUID, the same on every retry of that call), and the API replays the
+  stored response for a repeated key for 24 h instead of applying the write twice. Pass your own key with
+  `{ idempotencyKey }` to make a write safe across process restarts. Set `retryWrites: false` on the client to only
+  retry `GET`.
+
+### Per-call options
+
+Every method takes a last `options` argument that overrides the client for that call:
+
+```ts
+await rh.backups.create({ id }, { name: "nightly" }, {
+  maxRetries: 2, timeout: 10_000, signal, maxRetryAfter: 5, idempotencyKey: `nightly-${date}`,
+});
+```
+
+On a request path (e.g. gating a page on guild membership), fail fast instead of retrying:
+
+```ts
+const m = await rh.widget.checkMembership({}, { serverId, discordUserId, guildId }, { maxRetries: 0, timeout: 3000 });
+// m.inGuild / m.matched are null when they could not be determined; if m.needsReconsent, send the user to m.reconsentUrl
+```
 
 ## Webhooks
 
@@ -153,6 +173,17 @@ console.log(claims.sub); // Discord user id
 Or ask the API, which also returns the user's profile and the auto-pull outcome:
 `await rh.widget.verifyToken({}, { token, include: ["guilds"] })`.
 
+## Public operations (no API key)
+
+`new RestoreHub()` without a key works for operations with no security requirement in the spec. Only operations
+that need auth throw `AuthMissingError`, and only when called. Public operations:
+
+- `public.openapi`, `public.listTemplates`, `public.getTemplate`
+- `widget.jwks`, `widget.verifyToken`, `widget.accessToken`, `widget.refreshToken`
+- `oauth.discovery`, `oauth.jwks`, `oauth.authorize`, `oauth.token`, `oauth.userinfo`, `oauth.revoke` (OAuth2/OIDC; these use their own client or bearer credentials)
+
+Each method's doc comment says "Public: no API key needed." when it is one; `operations[id].public` is the source of truth.
+
 ## Configuration
 
 ```ts
@@ -162,6 +193,7 @@ new RestoreHub({
   maxRetries: 3,
   timeout: 30_000,
   maxRetryAfter: 60,
+  retryWrites: true,                        // retry writes (with Idempotency-Key) on 5xx/network errors
   fetch: customFetch,
   headers: { "X-Trace": "..." },
 });

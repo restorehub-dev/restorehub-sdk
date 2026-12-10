@@ -37,6 +37,17 @@ describe("requests", () => {
     expect((m.calls[0]!.init.headers as Record<string, string>).Authorization).toBeUndefined();
   });
 
+  it("new RestoreHub() with no key still runs public operations", async () => {
+    const old = process.env.RESTOREHUB_API_KEY;
+    delete process.env.RESTOREHUB_API_KEY;
+    const m = mockFetch({ body: { valid: true } }, { body: {} });
+    const rh = new RestoreHub({ fetch: m.fetch });
+    await rh.widget.verifyToken({}, { token: "t" } as never);
+    await rh.public.openapi();
+    expect(m.calls.every((c) => !(c.init.headers as Record<string, string>).Authorization)).toBe(true);
+    process.env.RESTOREHUB_API_KEY = old;
+  });
+
   it("throws AuthMissingError without a key on private endpoints", async () => {
     const old = process.env.RESTOREHUB_API_KEY;
     delete process.env.RESTOREHUB_API_KEY;
@@ -107,13 +118,45 @@ describe("retries", () => {
     expect(m.calls).toHaveLength(1);
   });
 
-  it("retries 5xx on GET but not on POST", async () => {
+  it("retries 5xx on GET, and on POST only when retryWrites", async () => {
     const m = mockFetch({ status: 502, body: { error: "x" } }, { body: { data: [] } }, { status: 502, body: { error: "x" } });
-    const rh = new RestoreHub({ apiKey: key, fetch: m.fetch, maxRetryAfter: 0 });
+    const rh = new RestoreHub({ apiKey: key, fetch: m.fetch, maxRetryAfter: 0, retryWrites: false });
     await rh.servers.list({}, { maxRetries: 1 });
     expect(m.calls).toHaveLength(2);
     await expect(rh.backups.create({ id: "s" }, {} as never)).rejects.toBeInstanceOf(InternalServerError);
     expect(m.calls).toHaveLength(3);
+  });
+
+  it("retries writes on 5xx and network errors with one Idempotency-Key", async () => {
+    let n = 0;
+    const m = mockFetch({ status: 503, body: { error: "x" } }, { status: 201, body: { data: { id: "b" } } });
+    const flaky = (async (u: URL, i: RequestInit) => { if (n++ === 0) throw new TypeError("reset"); return m.fetch(u, i); }) as never;
+    const rh = new RestoreHub({ apiKey: key, fetch: flaky });
+    await rh.backups.create({ id: "s" }, {} as never, { maxRetries: 2 });
+    expect(m.calls).toHaveLength(2);
+    const keys = m.calls.map((c) => (c.init.headers as Record<string, string>)["Idempotency-Key"]);
+    expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it("uses a caller idempotencyKey, a fresh key per call, and none on GET", async () => {
+    const m = mockFetch({ body: {} }, { body: {} }, { body: { data: [] } });
+    const rh = new RestoreHub({ apiKey: key, fetch: m.fetch });
+    await rh.backups.create({ id: "s" }, {} as never, { idempotencyKey: "abc" });
+    await rh.backups.create({ id: "s" }, {} as never);
+    await rh.servers.list();
+    const h = m.calls.map((c) => (c.init.headers as Record<string, string>)["Idempotency-Key"]);
+    expect(h[0]).toBe("abc");
+    expect(h[1]).not.toBe("abc");
+    expect(h[2]).toBeUndefined();
+  });
+
+  it("per-call maxRetryAfter and maxRetries: 0 override the client", async () => {
+    const m = mockFetch({ status: 429, headers: { "retry-after": "5" }, body: { error: "slow" } }, { status: 502, body: { error: "x" } });
+    const rh = new RestoreHub({ apiKey: key, fetch: m.fetch });
+    await expect(rh.servers.list({}, { maxRetryAfter: 1 })).rejects.toBeInstanceOf(RateLimitError);
+    await expect(rh.widget.checkMembership({}, {} as never, { maxRetries: 0 })).rejects.toBeInstanceOf(InternalServerError);
+    expect(m.calls).toHaveLength(2);
   });
 
   it("wraps network errors", async () => {
